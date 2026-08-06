@@ -574,5 +574,38 @@ class TestDNBDebit:
             extract_dnb_debit(self.create_sample_excel(data), "dnb.xlsx")
 
 
+class TestSASMastercard:
+    """Test SAS Mastercard extractor"""
+
+    def build_excel(self, rows: list[list]) -> bytes:
+        """Write positional rows (no header) to an Excel file, like the SAS export."""
+        buffer = io.BytesIO()
+        pd.DataFrame(rows).to_excel(buffer, index=False, header=False)
+        buffer.seek(0)
+        return buffer.read()
+
+    def test_extracts_transactions_and_skips_noise(self):
+        from app.extractors.sas import extract_sas_mastercard
+
+        rows = [
+            ["Transaksjonseksport", None, None, None, None, None, "06.08.2026, 16:59:10"],
+            ["Dato", "Bokført", "Spesifikasjon", "Sted", "Valuta", "Utl. beløp", "Beløp"],
+            [datetime(2026, 7, 23), datetime(2026, 7, 24), "CAFE STRA", "TROLLHAETTAN", "SEK", 190, 193.74],
+            ["Valutakurs: 1.02 Valutapåslag inngår med 2,00 %", None, None, None, None, None, None],
+            [datetime(2026, 7, 31), datetime(2026, 8, 3), "ÅRSKONTINGENT", None, "NOK", 0, 2335],
+            ["Totalbeløp", None, None, None, None, None, 2528.74],
+        ]
+        txns = extract_sas_mastercard(self.build_excel(rows), "Transaksjoner.xlsx")
+
+        assert len(txns) == 2  # noise rows skipped
+        titles = {t.title for t in txns}
+        assert titles == {"CAFE STRA", "ÅRSKONTINGENT"}
+        assert all(t.source == "SAS Mastercard" for t in txns)
+        by_title = {t.title: t for t in txns}
+        assert by_title["CAFE STRA"].amount == 19374  # 193.74 kr -> øre
+        assert by_title["ÅRSKONTINGENT"].amount == 233500
+        assert by_title["ÅRSKONTINGENT"].date == "2026-07-31"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
