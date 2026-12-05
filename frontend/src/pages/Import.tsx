@@ -3,20 +3,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDropzone } from "react-dropzone";
 import {
   AlertTriangle,
-  ArrowDownLeft,
-  ArrowUpRight,
   Calendar,
   Check,
   FileText,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
-import { categoriesApi, importApi } from "@/lib/api";
+import { categoriesApi, importApi, rulesApi } from "@/lib/api";
 import {
   formatCurrency,
   formatDate,
-  fromMinorUnits,
   getMonthName,
   getYearMonth,
   parseYearMonth,
@@ -31,8 +29,6 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -42,6 +38,10 @@ import {
 } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/components/ui/use-toast";
+import {
+  acceptableIds,
+  StagedReviewTable,
+} from "@/components/import/StagedReviewTable";
 
 type Step = "upload" | "review" | "done";
 
@@ -174,6 +174,76 @@ export function ImportPage() {
     },
   });
 
+  const analyzeMutation = useMutation({
+    mutationFn: () => importApi.analyze(targetYearMonth),
+    onSuccess: async (result) => {
+      await refetchStaged();
+      const notes: string[] = [];
+      if (!result.llmEnabled) {
+        notes.push(
+          "AI is not configured, so only rules and history were used.",
+        );
+      }
+      if (result.llmFailedBatches > 0) {
+        notes.push(
+          `The AI call failed for ${result.llmFailedBatches} batch(es); try again later.`,
+        );
+      }
+      if (result.skippedPrivate > 0) {
+        notes.push(
+          `${result.skippedPrivate} private-looking transactions were not sent to the AI.`,
+        );
+      }
+      toast({
+        title: `Analyzed ${result.analyzed} transactions`,
+        description: [
+          `Rules ${result.byRule}, history ${result.byHistory}, AI ${result.byLlm}, unresolved ${result.unresolved}.`,
+          ...notes,
+        ].join(" "),
+      });
+    },
+    onError: (error) => {
+      toast({
+        title: "Analysis failed",
+        description:
+          error instanceof Error ? error.message : "Please try again",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const acceptMutation = useMutation({
+    mutationFn: (ids: string[]) => importApi.acceptSuggestions(ids),
+    onSuccess: async (result) => {
+      await refetchStaged();
+      toast({ title: `Accepted ${result.accepted} suggestions` });
+    },
+    onError: (error) => {
+      toast({
+        title: "Accept failed",
+        description:
+          error instanceof Error ? error.message : "Please try again",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const makeRuleMutation = useMutation({
+    mutationFn: (stagedId: string) => rulesApi.createFromStaged(stagedId),
+    onSuccess: (rule) => {
+      void queryClient.invalidateQueries({ queryKey: ["rules"] });
+      toast({ title: `Rule created for "${rule.pattern}"` });
+    },
+    onError: (error) => {
+      toast({
+        title: "Could not create rule",
+        description:
+          error instanceof Error ? error.message : "Please try again",
+        variant: "destructive",
+      });
+    },
+  });
+
   const clearStagedMutation = useMutation({
     mutationFn: (yearMonth: number) => importApi.clearStaged(yearMonth),
     onSuccess: () => {
@@ -224,7 +294,7 @@ export function ImportPage() {
     updateStagedMutation.mutate({
       id: stagedId,
       update: {
-        categoryId: categoryId === "uncategorized" ? undefined : categoryId,
+        categoryId: categoryId === "uncategorized" ? null : categoryId,
       },
     });
   };
@@ -235,7 +305,7 @@ export function ImportPage() {
       updateStagedMutation.mutate({
         id,
         update: {
-          categoryId: categoryId === "uncategorized" ? undefined : categoryId,
+          categoryId: categoryId === "uncategorized" ? null : categoryId,
         },
       });
     });
@@ -285,6 +355,13 @@ export function ImportPage() {
 
   const nonDuplicateStaged = stagedExpenses.filter((s) => !s.isDuplicate);
   const duplicateStaged = stagedExpenses.filter((s) => s.isDuplicate);
+
+  const acceptAllIds = acceptableIds(nonDuplicateStaged, 0.9);
+  // Only uncategorised rows: a bulk action never overwrites a manual choice.
+  const acceptSelectedIds = acceptableIds(
+    nonDuplicateStaged.filter((s) => selectedStaged.has(s.id)),
+    0,
+  );
 
   const toggleSelectAll = () => {
     if (selectedStaged.size === nonDuplicateStaged.length) {
@@ -620,12 +697,54 @@ export function ImportPage() {
                     Importing to: {getMonthName(month)} {year}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      analyzeMutation.mutate();
+                    }}
+                    disabled={
+                      analyzeMutation.isPending ||
+                      nonDuplicateStaged.length === 0
+                    }
+                  >
+                    <Sparkles className="h-4 w-4 mr-2" />
+                    {analyzeMutation.isPending
+                      ? "Analyzing..."
+                      : "Analyze with AI"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      acceptMutation.mutate(acceptAllIds);
+                    }}
+                    disabled={
+                      acceptMutation.isPending || acceptAllIds.length === 0
+                    }
+                  >
+                    Accept all ≥ 90%
+                  </Button>
                   {selectedStaged.size > 0 && (
                     <>
                       <span className="text-sm text-muted-foreground">
                         {selectedStaged.size} selected
                       </span>
+                      <Button
+                        variant="outline"
+                        onClick={() => {
+                          acceptMutation.mutate(acceptSelectedIds, {
+                            onSuccess: () => {
+                              setSelectedStaged(new Set());
+                            },
+                          });
+                        }}
+                        disabled={
+                          acceptMutation.isPending ||
+                          acceptSelectedIds.length === 0
+                        }
+                      >
+                        Accept selected
+                      </Button>
                       <Select onValueChange={handleBulkCategoryChange}>
                         <SelectTrigger className="w-[150px]">
                           <SelectValue placeholder="Set category" />
@@ -676,211 +795,27 @@ export function ImportPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
-              {nonDuplicateStaged.length === 0
-                ? (
-                  <div className="p-8 text-center text-muted-foreground">
-                    No transactions to review
-                  </div>
-                )
-                : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full">
-                      <thead>
-                        <tr className="border-b bg-muted/50">
-                          <th className="p-3 w-10">
-                            <Checkbox
-                              checked={selectedStaged.size ===
-                                nonDuplicateStaged.length}
-                              onCheckedChange={toggleSelectAll}
-                            />
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Index
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Date
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Title
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Source
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Category
-                          </th>
-                          <th className="p-3 text-left text-sm font-medium text-muted-foreground">
-                            Notes
-                          </th>
-                          <th
-                            className="p-3 text-center text-sm font-medium text-muted-foreground"
-                            title="Joint expense"
-                          >
-                            Shared
-                          </th>
-                          <th
-                            className="p-3 text-center text-sm font-medium text-muted-foreground"
-                            title="They owe me"
-                          >
-                            <span className="flex items-center gap-1 justify-center">
-                              <ArrowDownLeft className="h-3 w-3 text-emerald-500" />
-                              Collect
-                            </span>
-                          </th>
-                          <th
-                            className="p-3 text-center text-sm font-medium text-muted-foreground"
-                            title="I owe them"
-                          >
-                            <span className="flex items-center gap-1 justify-center">
-                              <ArrowUpRight className="h-3 w-3 text-rose-500" />
-                              Pay
-                            </span>
-                          </th>
-                          <th className="p-3 text-right text-sm font-medium text-muted-foreground">
-                            Amount
-                          </th>
-                          <th className="p-3 w-10"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {nonDuplicateStaged.map((staged) => (
-                          <tr
-                            key={staged.id}
-                            className="border-b last:border-0 hover:bg-muted/30"
-                          >
-                            <td className="p-3">
-                              <Checkbox
-                                checked={selectedStaged.has(staged.id)}
-                                onCheckedChange={() => {
-                                  toggleStaged(staged.id);
-                                }}
-                              />
-                            </td>
-                            <td className="p-3 text-sm tabular-nums">
-                              {staged.sortIndex}
-                            </td>
-                            <td className="p-3 text-sm tabular-nums whitespace-nowrap">
-                              {formatDate(staged.date)}
-                            </td>
-                            <td className="p-3">
-                              <div className="font-medium min-w-[200px]">
-                                {staged.title}
-                              </div>
-                            </td>
-                            <td className="p-3">
-                              {staged.source && (
-                                <Badge variant="outline" className="text-xs">
-                                  {staged.source}
-                                </Badge>
-                              )}
-                            </td>
-                            <td className="p-3">
-                              <Select
-                                value={staged.categoryId || "uncategorized"}
-                                onValueChange={(value) => {
-                                  handleCategoryChange(staged.id, value);
-                                }}
-                              >
-                                <SelectTrigger className="w-[130px]">
-                                  <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="uncategorized">
-                                    Uncategorized
-                                  </SelectItem>
-                                  {categories.map((cat) => (
-                                    <SelectItem key={cat.id} value={cat.id}>
-                                      <span className="flex items-center gap-2">
-                                        <span
-                                          className="w-3 h-3 rounded-full"
-                                          style={{ backgroundColor: cat.color }}
-                                        />
-                                        {cat.name}
-                                      </span>
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </td>
-                            <td className="p-3">
-                              <Input
-                                className="w-[100px] h-8 text-xs"
-                                placeholder="Notes..."
-                                defaultValue={staged.notes || ""}
-                                onBlur={(e) => {
-                                  handleNotesChange(staged.id, e.target.value);
-                                }}
-                              />
-                            </td>
-                            <td className="p-3 text-center">
-                              <Checkbox
-                                checked={staged.isShared}
-                                onCheckedChange={(checked) => {
-                                  handleIsSharedChange(staged.id, !!checked);
-                                }}
-                              />
-                            </td>
-                            <td className="p-3">
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                className="w-[80px] h-8 text-xs text-center"
-                                placeholder="0"
-                                defaultValue={fromMinorUnits(
-                                  staged.collectToMe,
-                                ) || ""}
-                                onBlur={(e) => {
-                                  handleCollectToMeChange(
-                                    staged.id,
-                                    e.target.value,
-                                  );
-                                }}
-                              />
-                            </td>
-                            <td className="p-3">
-                              <Input
-                                type="number"
-                                step="0.01"
-                                min="0"
-                                className="w-[80px] h-8 text-xs text-center"
-                                placeholder="0"
-                                defaultValue={fromMinorUnits(
-                                  staged.collectFromMe,
-                                ) || ""}
-                                onBlur={(e) => {
-                                  handleCollectFromMeChange(
-                                    staged.id,
-                                    e.target.value,
-                                  );
-                                }}
-                              />
-                            </td>
-                            <td
-                              className={`p-3 text-right font-medium tabular-nums ${staged.amount < 0
-                                  ? "text-rose-500"
-                                  : "text-emerald-500"
-                                }`}
-                            >
-                              {formatCurrency(staged.amount)}
-                            </td>
-                            <td className="p-3">
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => {
-                                  deleteStagedMutation.mutate(staged.id);
-                                }}
-                              >
-                                <Trash2 className="h-4 w-4 text-muted-foreground" />
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
+              <StagedReviewTable
+                rows={nonDuplicateStaged}
+                categories={categories}
+                selected={selectedStaged}
+                onToggle={toggleStaged}
+                onToggleAll={toggleSelectAll}
+                onCategoryChange={handleCategoryChange}
+                onNotesChange={handleNotesChange}
+                onIsSharedChange={handleIsSharedChange}
+                onCollectToMeChange={handleCollectToMeChange}
+                onCollectFromMeChange={handleCollectFromMeChange}
+                onDelete={(id) => {
+                  deleteStagedMutation.mutate(id);
+                }}
+                onAccept={(id) => {
+                  acceptMutation.mutate([id]);
+                }}
+                onMakeRule={(id) => {
+                  makeRuleMutation.mutate(id);
+                }}
+              />
             </CardContent>
           </Card>
 

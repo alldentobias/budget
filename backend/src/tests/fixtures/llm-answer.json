@@ -1,0 +1,7 @@
+{
+  "results": [
+    { "i": 0, "category": "Car", "confidence": 0.85, "reason": "Polestar is a car brand" },
+    { "i": 1, "category": "none", "confidence": 0.2, "reason": "Unknown merchant" },
+    { "i": 2, "category": "Not a category", "confidence": 0.9, "reason": "Model invented a name" }
+  ]
+}

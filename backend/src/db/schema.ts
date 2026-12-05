@@ -5,6 +5,7 @@ import {
   decimal,
   integer,
   pgTable,
+  real,
   text,
   timestamp,
   uuid,
@@ -26,6 +27,8 @@ export const categories = pgTable("categories", {
   }),
   name: varchar("name", { length: 100 }).notNull(),
   color: varchar("color", { length: 7 }).notNull().default("#6b7280"),
+  // Free-text criteria for AI categorisation, e.g. "Supermarkets and food shops"
+  description: text("description"),
   isDefault: boolean("is_default").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
@@ -80,6 +83,31 @@ export const stagedExpenses = pgTable("staged_expenses", {
   yearMonth: integer("year_month").notNull(),
   notes: text("notes"),
   sortIndex: integer("sort_index").default(0).notNull(), // Preserves original file order
+  // Categorisation proposal. Accepting copies suggestedCategoryId into categoryId.
+  // No Drizzle relation on purpose: a second relation to categories would make `category` ambiguous.
+  suggestedCategoryId: uuid("suggested_category_id").references(() => categories.id, {
+    onDelete: "set null",
+  }),
+  suggestionConfidence: real("suggestion_confidence"),
+  suggestionReason: text("suggestion_reason"),
+  suggestionSource: varchar("suggestion_source", { length: 10 }).$type<
+    "rule" | "history" | "llm"
+  >(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const categoryRules = pgTable("category_rules", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, {
+    onDelete: "cascade",
+  }),
+  categoryId: uuid("category_id").notNull().references(() => categories.id, {
+    onDelete: "cascade",
+  }),
+  // Case-insensitive substring of the transaction title
+  pattern: varchar("pattern", { length: 100 }).notNull(),
+  status: varchar("status", { length: 10 }).$type<"active" | "proposed">().notNull()
+    .default("active"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

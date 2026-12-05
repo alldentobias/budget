@@ -1,8 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, expenses, stagedExpenses } from "../db/index.ts";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.ts";
+import { budgetData, isoDate } from "../lib/budget-data.ts";
+import { categorize } from "../lib/categorize.ts";
+import { classifierFromEnv } from "../lib/llm.ts";
 
 const importRoutes = new Hono();
 importRoutes.use("*", authMiddleware);
@@ -301,6 +304,100 @@ importRoutes.post("/staged/clear", async (c) => {
     .returning();
 
   return c.json({ deleted: deleted.length });
+});
+
+// One analyze run per user at a time: a double click must not pay for the LLM twice.
+// ponytail: in-process set; move to the DB if the backend ever runs as several instances.
+const analyzing = new Set<string>();
+
+// Propose a category for each uncategorised staged expense of the month.
+// Rules and history first; the LLM (if configured) only for the rest.
+importRoutes.post("/staged/analyze", async (c) => {
+  const user = c.get("user");
+  const parsed = z.object({ yearMonth: z.number().int() })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ message: "Invalid input", errors: parsed.error.errors }, 400);
+  }
+  const { yearMonth } = parsed.data;
+  if (analyzing.has(user.id)) {
+    return c.json({ message: "Analysis already running" }, 409);
+  }
+  analyzing.add(user.id);
+
+  try {
+    const rows = await db.query.stagedExpenses.findMany({
+      where: and(
+        eq(stagedExpenses.userId, user.id),
+        eq(stagedExpenses.yearMonth, yearMonth),
+        eq(stagedExpenses.isDuplicate, false),
+      ),
+    });
+    // Every click re-evaluates the uncategorised rows, so new rules and descriptions take effect.
+    // Rows the user already categorised are left alone.
+    const targets = rows.filter((r) => !r.categoryId);
+
+    const [categoryList, rules, history] = await Promise.all([
+      budgetData.listCategories(user.id),
+      budgetData.listRules(user.id),
+      budgetData.listHistory(user.id),
+    ]);
+    const llm = classifierFromEnv();
+    const result = await categorize(
+      targets.map((r) => ({ id: r.id, title: r.title, amount: r.amount, date: isoDate(r.date) })),
+      { categories: categoryList, rules: rules.filter((r) => r.status === "active"), history },
+      llm,
+    );
+
+    // Only write new suggestions: a failed LLM batch must not wipe earlier ones.
+    for (const [id, s] of result.suggestions) {
+      await db
+        .update(stagedExpenses)
+        .set({
+          suggestedCategoryId: s.categoryId,
+          suggestionConfidence: s.confidence,
+          suggestionReason: s.reason,
+          suggestionSource: s.source,
+        })
+        .where(and(eq(stagedExpenses.id, id), eq(stagedExpenses.userId, user.id)));
+    }
+
+    return c.json({
+      analyzed: targets.length,
+      byRule: result.byRule,
+      byHistory: result.byHistory,
+      byLlm: result.byLlm,
+      unresolved: targets.length - result.suggestions.size,
+      skippedPrivate: result.skippedPrivate,
+      llmFailedBatches: result.llmFailedBatches,
+      llmEnabled: llm !== null,
+    });
+  } catch (error) {
+    console.error("Analyze error:", error);
+    return c.json({ message: "Failed to analyze transactions" }, 500);
+  } finally {
+    analyzing.delete(user.id);
+  }
+});
+
+// Accept suggestions: copy suggested_category_id into category_id for the given rows.
+importRoutes.post("/staged/accept", async (c) => {
+  const user = c.get("user");
+  const parsed = z.object({ ids: z.array(z.string().uuid()).min(1).max(2000) })
+    .safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) {
+    return c.json({ message: "Invalid input", errors: parsed.error.errors }, 400);
+  }
+  const accepted = await db
+    .update(stagedExpenses)
+    .set({ categoryId: sql`${stagedExpenses.suggestedCategoryId}` })
+    .where(and(
+      eq(stagedExpenses.userId, user.id),
+      inArray(stagedExpenses.id, parsed.data.ids),
+      isNotNull(stagedExpenses.suggestedCategoryId),
+    ))
+    .returning({ id: stagedExpenses.id });
+  return c.json({ accepted: accepted.length });
 });
 
 // Commit staged expenses to expenses table

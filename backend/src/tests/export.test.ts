@@ -9,14 +9,6 @@ import { assertEquals, assertStringIncludes } from "https://deno.land/std@0.210.
  * Test CSV export formatting utilities
  */
 
-// Helper function to escape CSV fields (replicated from export.ts logic)
-function _escapeCSVField(value: string): string {
-  if (value.includes('"') || value.includes(",") || value.includes("\n")) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
-}
-
 // Helper function to format expense row as CSV
 function formatExpenseRowAsCSV(expense: {
   date: string;
