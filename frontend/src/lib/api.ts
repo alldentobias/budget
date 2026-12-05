@@ -144,7 +144,10 @@ export const categoriesApi = {
       body: JSON.stringify(category),
     }),
 
-  update: (id: string, category: { name?: string; color?: string }) =>
+  update: (
+    id: string,
+    category: { name?: string; color?: string; description?: string | null },
+  ) =>
     fetchApi<Category>(`/categories/${id}`, {
       method: "PUT",
       body: JSON.stringify(category),
@@ -285,6 +288,46 @@ export const importApi = {
       method: "POST",
       body: JSON.stringify({ yearMonth }),
     }),
+
+  analyze: (yearMonth: number) =>
+    fetchApi<AnalyzeResult>("/import/staged/analyze", {
+      method: "POST",
+      body: JSON.stringify({ yearMonth }),
+    }),
+
+  acceptSuggestions: (ids: string[]) =>
+    fetchApi<{ accepted: number }>("/import/staged/accept", {
+      method: "POST",
+      body: JSON.stringify({ ids }),
+    }),
+};
+
+// Categorisation rules
+export const rulesApi = {
+  getAll: () => fetchApi<CategoryRule[]>("/rules"),
+
+  create: (rule: { pattern: string; categoryId: string }) =>
+    fetchApi<CategoryRule>("/rules", {
+      method: "POST",
+      body: JSON.stringify(rule),
+    }),
+
+  createFromStaged: (stagedId: string) =>
+    fetchApi<CategoryRule>("/rules/from-staged", {
+      method: "POST",
+      body: JSON.stringify({ stagedId }),
+    }),
+
+  update: (
+    id: string,
+    rule: { pattern?: string; categoryId?: string; status?: "active" },
+  ) =>
+    fetchApi<CategoryRule>(`/rules/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(rule),
+    }),
+
+  delete: (id: string) => fetchApi<null>(`/rules/${id}`, { method: "DELETE" }),
 };
 
 // Export
@@ -396,6 +439,15 @@ export interface Category {
   name: string;
   color: string;
   isDefault: boolean;
+  description: string | null;
+}
+
+export interface CategoryRule {
+  id: string;
+  categoryId: string;
+  pattern: string;
+  status: "active" | "proposed";
+  createdAt: string;
 }
 
 export interface Expense {
@@ -513,6 +565,21 @@ export interface StagedExpense {
   yearMonth: number;
   sortIndex: number;
   notes?: string;
+  suggestedCategoryId: string | null;
+  suggestionConfidence: number | null;
+  suggestionReason: string | null;
+  suggestionSource: "rule" | "history" | "llm" | null;
+}
+
+export interface AnalyzeResult {
+  analyzed: number;
+  byRule: number;
+  byHistory: number;
+  byLlm: number;
+  unresolved: number;
+  skippedPrivate: number;
+  llmFailedBatches: number;
+  llmEnabled: boolean;
 }
 
 export interface StagedExpenseUpdate {
