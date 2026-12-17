@@ -30,41 +30,46 @@ declare module "hono" {
   }
 }
 
-export async function authMiddleware(c: Context, next: Next): Promise<Response | void> {
+/** Returns the logged-in user from the auth cookie or Bearer header, or null. */
+export async function getAuthUser(c: Context): Promise<AuthUser | null> {
+  // Try to get token from cookie first, then Authorization header
+  let token = getCookie(c, "auth_token");
+
+  if (!token) {
+    const authHeader = c.req.header("Authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+      token = authHeader.slice(7);
+    }
+  }
+
+  if (!token) return null;
+
   try {
-    // Try to get token from cookie first, then Authorization header
-    let token = getCookie(c, "auth_token");
-
-    if (!token) {
-      const authHeader = c.req.header("Authorization");
-      if (authHeader?.startsWith("Bearer ")) {
-        token = authHeader.slice(7);
-      }
-    }
-
-    if (!token) {
-      return c.json({ message: "Unauthorized" }, 401);
-    }
-
     const key = await getKey();
     const payload = await verify(token, key);
-
-    if (!payload.sub) {
-      return c.json({ message: "Invalid token" }, 401);
-    }
+    if (!payload.sub) return null;
 
     // Fetch user from database
     const user = await db.query.users.findFirst({
       where: eq(users.id, payload.sub as string),
     });
+    return user ? { id: user.id, email: user.email } : null;
+  } catch (error) {
+    console.error("Auth error:", error);
+    return null;
+  }
+}
 
-    if (!user) {
-      return c.json({ message: "User not found" }, 401);
-    }
-
-    c.set("user", { id: user.id, email: user.email });
+export async function authMiddleware(c: Context, next: Next): Promise<Response | void> {
+  const user = await getAuthUser(c);
+  if (!user) {
+    return c.json({ message: "Unauthorized" }, 401);
+  }
+  c.set("user", user);
+  try {
     await next();
   } catch (error) {
+    // Kept from the original middleware: a handler error becomes a 401.
     console.error("Auth error:", error);
     return c.json({ message: "Unauthorized" }, 401);
   }

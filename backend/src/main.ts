@@ -12,11 +12,14 @@ import { importRoutes } from "./routes/import.ts";
 import { exportRoutes } from "./routes/export.ts";
 import { dashboardRoutes } from "./routes/dashboard.ts";
 import { stocksRoutes } from "./routes/stocks.ts";
+import { bankRoutes } from "./routes/bank.ts";
 
 const app = new Hono();
 
 // Middleware
-app.use("*", logger());
+// The bank callback URL holds the authorisation code, so it is not logged.
+const requestLogger = logger();
+app.use("*", (c, next) => c.req.path === "/api/bank/callback" ? next() : requestLogger(c, next));
 app.use(
   "*",
   cors({
@@ -45,6 +48,7 @@ app.route("/api/import", importRoutes);
 app.route("/api/export", exportRoutes);
 app.route("/api/dashboard", dashboardRoutes);
 app.route("/api/stocks", stocksRoutes);
+app.route("/api/bank", bankRoutes);
 
 const port = parseInt(Deno.env.get("PORT") || "8000");
 
