@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/use-toast";
+import { BankSync } from "@/components/BankSync";
 
 export function SettingsPage() {
   const { user } = useAuth();
@@ -448,6 +449,8 @@ export function SettingsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <BankSync />
 
       {/* Data Export */}
       <Card>

@@ -5,6 +5,7 @@ import {
   decimal,
   integer,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -83,6 +84,7 @@ export const stagedExpenses = pgTable("staged_expenses", {
   yearMonth: integer("year_month").notNull(),
   notes: text("notes"),
   sortIndex: integer("sort_index").default(0).notNull(), // Preserves original file order
+  bankRef: varchar("bank_ref", { length: 512 }), // Set for rows from a bank sync
   // Categorisation proposal. Accepting copies suggestedCategoryId into categoryId.
   // No Drizzle relation on purpose: a second relation to categories would make `category` ambiguous.
   suggestedCategoryId: uuid("suggested_category_id").references(() => categories.id, {
@@ -181,6 +183,48 @@ export const netWorthSnapshots = pgTable("net_worth_snapshots", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+// Enable Banking consents. sessionId and authState are secrets: never send them to the browser.
+export const bankConnections = pgTable("bank_connections", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, {
+    onDelete: "cascade",
+  }),
+  aspspName: varchar("aspsp_name", { length: 255 }).notNull(),
+  aspspCountry: varchar("aspsp_country", { length: 2 }).notNull(),
+  status: varchar("status", { length: 20 }).notNull(), // pending | authorized | expired | failed
+  authState: varchar("auth_state", { length: 64 }),
+  sessionId: varchar("session_id", { length: 64 }),
+  validUntil: timestamp("valid_until"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const bankAccounts = pgTable("bank_accounts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  connectionId: uuid("connection_id").notNull().references(
+    () => bankConnections.id,
+    { onDelete: "cascade" },
+  ),
+  userId: uuid("user_id").notNull().references(() => users.id, {
+    onDelete: "cascade",
+  }),
+  uid: varchar("uid", { length: 64 }).notNull(),
+  identificationHash: varchar("identification_hash", { length: 255 }),
+  name: varchar("name", { length: 255 }),
+  currency: varchar("currency", { length: 3 }),
+  source: varchar("source", { length: 100 }),
+  syncFrom: date("sync_from"),
+  lastSyncedAt: timestamp("last_synced_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const bankTransactionRefs = pgTable("bank_transaction_refs", {
+  userId: uuid("user_id").notNull().references(() => users.id, {
+    onDelete: "cascade",
+  }),
+  ref: varchar("ref", { length: 512 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, (t) => ({ pk: primaryKey({ columns: [t.userId, t.ref] }) }));
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   categories: many(categories),
@@ -265,3 +309,14 @@ export const netWorthSnapshotsRelations = relations(
     }),
   }),
 );
+
+export const bankConnectionsRelations = relations(bankConnections, ({ many }) => ({
+  accounts: many(bankAccounts),
+}));
+
+export const bankAccountsRelations = relations(bankAccounts, ({ one }) => ({
+  connection: one(bankConnections, {
+    fields: [bankAccounts.connectionId],
+    references: [bankConnections.id],
+  }),
+}));

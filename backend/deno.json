@@ -8,6 +8,7 @@
     "fmt": "deno fmt src/",
     "fmt:check": "deno fmt --check src/",
     "validate": "deno task check && deno task lint && deno task fmt:check",
+    "bank:sync": "deno run --allow-net --allow-env --allow-read src/scripts/bank-sync.ts",
     "db:generate": "deno run -A npm:drizzle-kit generate",
     "db:migrate": "deno run -A npm:drizzle-kit migrate",
     "db:push": "deno run -A npm:drizzle-kit push",

@@ -45,6 +45,10 @@ uploads/*
 backups/*
 !backups/.gitkeep
 
+# Secrets (Enable Banking private key)
+secrets/*
+!secrets/.gitkeep
+
 # Deno
 deno.lock
 

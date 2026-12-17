@@ -33,6 +33,13 @@ YOUR_DOMAIN {
             roll_size 10mb
             roll_keep 5
         }
+        # The bank callback URL holds a one-time authorisation code. Do not log it.
+        format filter {
+            request>uri query {
+                delete code
+                delete state
+            }
+        }
     }
 }
 
