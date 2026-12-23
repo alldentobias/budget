@@ -5,7 +5,10 @@ interface FetchOptions extends RequestInit {
 }
 
 class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
     super(message);
     this.name = "ApiError";
   }
@@ -274,8 +277,12 @@ export const importApi = {
       body: JSON.stringify(update),
     }),
 
-  deleteStaged: (id: string) =>
-    fetchApi<void>(`/import/staged/${id}`, { method: "DELETE" }),
+  /** skip: the bank transaction never comes back. Without it, the next sync stages it again. */
+  deleteStaged: ({ id, skip = false }: { id: string; skip?: boolean }) =>
+    fetchApi<void>(`/import/staged/${id}`, {
+      method: "DELETE",
+      params: skip ? { skip: "true" } : undefined,
+    }),
 
   clearStaged: (yearMonth: number) =>
     fetchApi<{ deleted: number }>("/import/staged/clear", {
@@ -358,25 +365,22 @@ export const bankApi = {
       skipped: number;
       suggested: number;
       errors: string[];
-    }>(
-      "/bank/sync",
-      { method: "POST" },
-    ),
+    }>("/bank/sync", { method: "POST" }),
 };
 
 // Export
 export const exportApi = {
   exportAll: (format: "csv" | "json") =>
-    fetch(`${API_BASE}/export/all?format=${format}`, { credentials: "include" })
-      .then((res) => res.blob()),
+    fetch(`${API_BASE}/export/all?format=${format}`, {
+      credentials: "include",
+    }).then((res) => res.blob()),
 
   exportExpenses: (yearMonth?: number, format: "csv" | "json" = "csv") => {
     const params = new URLSearchParams({ format });
     if (yearMonth) params.append("yearMonth", String(yearMonth));
     return fetch(`${API_BASE}/export/expenses?${params}`, {
       credentials: "include",
-    })
-      .then((res) => res.blob());
+    }).then((res) => res.blob());
   },
 };
 
@@ -519,15 +523,13 @@ export interface CreateExpenseInput {
 
 export interface ExpenseStats {
   total: number;
-  byCategory: Array<
-    {
-      categoryId: string;
-      name: string;
-      color: string;
-      amount: number;
-      count: number;
-    }
-  >;
+  byCategory: Array<{
+    categoryId: string;
+    name: string;
+    color: string;
+    amount: number;
+    count: number;
+  }>;
   count: number;
   totalCollectToMe: number; // Total amount others owe you (unsettled)
   totalCollectFromMe: number; // Total amount you owe others (unsettled)
@@ -590,6 +592,7 @@ export interface StagedExpense {
   amount: number;
   title: string;
   source?: string;
+  fromBank?: boolean;
   rawData?: string;
   isDuplicate: boolean;
   duplicateOf?: string;

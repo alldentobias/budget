@@ -3,7 +3,12 @@ import { z } from "zod";
 import { db, expenses, stagedExpenses } from "../db/index.ts";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.ts";
-import { dateToYearMonth, stageTransactions, suggestCategories } from "../lib/staging.ts";
+import {
+  dateToYearMonth,
+  releaseBankRows,
+  stageTransactions,
+  suggestCategories,
+} from "../lib/staging.ts";
 
 const importRoutes = new Hono();
 importRoutes.use("*", authMiddleware);
@@ -150,8 +155,9 @@ importRoutes.get("/staged", async (c) => {
     orderBy: (stagedExpenses, { asc }) => [asc(stagedExpenses.sortIndex)],
   });
 
-  // With bigint mode: "number", amounts come back as actual numbers
-  return c.json(staged);
+  // With bigint mode: "number", amounts come back as actual numbers.
+  // The bank ref can hold an account uid, so the browser only learns whether a row is from a bank.
+  return c.json(staged.map(({ bankRef, ...row }) => ({ ...row, fromBank: bankRef !== null })));
 });
 
 // Update a staged expense
@@ -200,8 +206,10 @@ importRoutes.put("/staged/:id", async (c) => {
       where: eq(stagedExpenses.id, updated.id),
       with: { category: true },
     });
+    if (!result) return c.json({ message: "Staged expense not found" }, 404);
 
-    return c.json(result);
+    const { bankRef, ...row } = result;
+    return c.json({ ...row, fromBank: bankRef !== null });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return c.json({ message: "Invalid input", errors: error.errors }, 400);
@@ -216,12 +224,19 @@ importRoutes.delete("/staged/:id", async (c) => {
   const user = c.get("user");
   const stagedId = c.req.param("id");
 
-  const deleted = await db
-    .delete(stagedExpenses)
-    .where(
-      and(eq(stagedExpenses.id, stagedId), eq(stagedExpenses.userId, user.id)),
-    )
-    .returning();
+  // ?skip=true: never stage this bank transaction again. A plain delete only unstages it.
+  const skip = c.req.query("skip") === "true";
+
+  const deleted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(stagedExpenses)
+      .where(
+        and(eq(stagedExpenses.id, stagedId), eq(stagedExpenses.userId, user.id)),
+      )
+      .returning();
+    if (!skip) await releaseBankRows(tx, user.id, rows);
+    return rows;
+  });
 
   if (deleted.length === 0) {
     return c.json({ message: "Staged expense not found" }, 404);
@@ -238,15 +253,19 @@ importRoutes.post("/staged/clear", async (c) => {
     yearMonth: z.number(),
   }).parse(body);
 
-  const deleted = await db
-    .delete(stagedExpenses)
-    .where(
-      and(
-        eq(stagedExpenses.userId, user.id),
-        eq(stagedExpenses.yearMonth, yearMonth),
-      ),
-    )
-    .returning();
+  const deleted = await db.transaction(async (tx) => {
+    const rows = await tx
+      .delete(stagedExpenses)
+      .where(
+        and(
+          eq(stagedExpenses.userId, user.id),
+          eq(stagedExpenses.yearMonth, yearMonth),
+        ),
+      )
+      .returning();
+    await releaseBankRows(tx, user.id, rows);
+    return rows;
+  });
 
   return c.json({ deleted: deleted.length });
 });

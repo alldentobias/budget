@@ -51,6 +51,7 @@ function row(
 function renderTable(
   rows: StagedExpense[],
   onAccept: (id: string) => void = () => undefined,
+  onSkip: (id: string) => void = () => undefined,
 ): void {
   render(
     <StagedReviewTable
@@ -65,6 +66,7 @@ function renderTable(
       onCollectToMeChange={() => undefined}
       onCollectFromMeChange={() => undefined}
       onDelete={() => undefined}
+      onSkip={onSkip}
       onAccept={onAccept}
       onMakeRule={() => undefined}
     />,
@@ -123,6 +125,21 @@ describe("StagedReviewTable", () => {
   it("shows an overridden hint when the category differs from the suggestion", () => {
     renderTable([row("r1", { categoryId: "c2" })]);
     expect(screen.getByText("overridden")).toBeTruthy();
+  });
+});
+
+describe("StagedReviewTable skip", () => {
+  it("offers Skip only on bank rows and calls onSkip with the row id", () => {
+    const onSkip = vi.fn();
+    renderTable(
+      [row("file"), row("bank", { fromBank: true })],
+      () => undefined,
+      onSkip,
+    );
+    const skips = screen.getAllByRole("button", { name: "Skip" });
+    expect(skips).toHaveLength(1);
+    fireEvent.click(skips[0]);
+    expect(onSkip).toHaveBeenCalledWith("bank");
   });
 });
 
