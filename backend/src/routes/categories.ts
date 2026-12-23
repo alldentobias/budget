@@ -10,6 +10,7 @@ categoriesRoutes.use("*", authMiddleware);
 const categorySchema = z.object({
   name: z.string().min(1).max(100),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  description: z.string().max(500).nullable().optional(),
 });
 
 // Get all categories for the current user
@@ -37,6 +38,7 @@ categoriesRoutes.post("/", async (c) => {
         userId: user.id,
         name: data.name,
         color: data.color,
+        description: data.description ?? null,
         isDefault: false,
       })
       .returning();

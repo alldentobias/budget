@@ -12,6 +12,8 @@ import { importRoutes } from "./routes/import.ts";
 import { exportRoutes } from "./routes/export.ts";
 import { dashboardRoutes } from "./routes/dashboard.ts";
 import { stocksRoutes } from "./routes/stocks.ts";
+import { rulesRoutes } from "./routes/rules.ts";
+import { mcpRoutes } from "./routes/mcp.ts";
 
 const app = new Hono();
 
@@ -45,6 +47,8 @@ app.route("/api/import", importRoutes);
 app.route("/api/export", exportRoutes);
 app.route("/api/dashboard", dashboardRoutes);
 app.route("/api/stocks", stocksRoutes);
+app.route("/api/rules", rulesRoutes);
+app.route("/api/mcp", mcpRoutes);
 
 const port = parseInt(Deno.env.get("PORT") || "8000");
 
