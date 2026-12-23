@@ -7,7 +7,7 @@ A comprehensive personal budgeting application with expense tracking, asset mana
 - **Dashboard**: Net worth, debt-to-asset ratio, stock portfolio overview
 - **Monthly Expenses**: Track and categorize expenses per month
 - **CSV Import**: Import bank statements with Python extraction scripts
-- **Bank Sync**: Fetch transactions from DNB, SpareBank 1 and Handelsbanken with Enable Banking
+- **Bank Sync**: Fetch transactions from DNB, SpareBank 1, Handelsbanken and SAS EuroBonus Mastercard with Enable Banking
 - **Asset Tracking**: Stocks (with Yahoo Finance price updates), property, cash
 - **Loan Management**: Track loans with ownership splits
 - **Multi-user Auth**: JWT-based authentication

@@ -13,6 +13,7 @@ import {
   fetchTransactions,
   findPendingConnection,
   importPrivateKey,
+  isSupportedBank,
   mapTransactions,
   STATE_TTL_MS,
   syncDateFrom,
@@ -243,6 +244,17 @@ describe("mapTransactions", () => {
 });
 
 describe("helpers", () => {
+  it("offers only the banks that have a source", () => {
+    for (
+      const name of ["DNB", "SpareBank 1 Østlandet", "Handelsbanken", "SAS EuroBonus Mastercard"]
+    ) {
+      assert(isSupportedBank(name), name);
+    }
+    for (const name of ["Nordea", "Coop Mastercard", "Sbanken"]) {
+      assert(!isSupportedBank(name), name);
+    }
+  });
+
   it("converts decimal strings to positive minor units", () => {
     assertEquals(toMinorUnits("-123.45"), 12345);
     assertEquals(toMinorUnits("100"), 10000);
