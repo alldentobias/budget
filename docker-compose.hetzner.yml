@@ -35,7 +35,19 @@ services:
       - JWT_SECRET=${JWT_SECRET}
       - PYTHON_SERVICE_URL=http://python:8001
       - ALLOW_REGISTRATION=${ALLOW_REGISTRATION:-false}
+      # Enable Banking bank sync (optional). Put the key in ./secrets/, never in git.
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - ENABLE_BANKING_APP_ID=${ENABLE_BANKING_APP_ID:-}
+      - ENABLE_BANKING_PRIVATE_KEY_PATH=${ENABLE_BANKING_PRIVATE_KEY_PATH:-/run/secrets/budget/enable-banking.pem}
+      - ENABLE_BANKING_REDIRECT_URL=${ENABLE_BANKING_REDIRECT_URL:-}
+      - FRONTEND_URL=${FRONTEND_URL:-}
       - NODE_ENV=production
+    volumes:
+      - ./secrets:/run/secrets/budget:ro
     depends_on:
       postgres:
         condition: service_healthy

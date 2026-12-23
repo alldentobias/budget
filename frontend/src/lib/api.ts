@@ -330,6 +330,40 @@ export const rulesApi = {
   delete: (id: string) => fetchApi<null>(`/rules/${id}`, { method: "DELETE" }),
 };
 
+// Bank sync (Enable Banking)
+export const bankApi = {
+  getStatus: () => fetchApi<BankStatus>("/bank"),
+
+  getBanks: () => fetchApi<{ name: string }[]>("/bank/aspsps"),
+
+  connect: (aspspName: string) =>
+    fetchApi<{ url: string }>("/bank/connect", {
+      method: "POST",
+      body: JSON.stringify({ aspspName }),
+    }),
+
+  updateAccount: (
+    id: string,
+    update: { source?: string | null; syncFrom?: string | null },
+  ) =>
+    fetchApi<{ ok: boolean }>(`/bank/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(update),
+    }),
+
+  sync: () =>
+    fetchApi<{
+      staged: number;
+      accounts: number;
+      skipped: number;
+      suggested: number;
+      errors: string[];
+    }>(
+      "/bank/sync",
+      { method: "POST" },
+    ),
+};
+
 // Export
 export const exportApi = {
   exportAll: (format: "csv" | "json") =>
@@ -600,4 +634,27 @@ export interface StockQuote {
   changePercent: number;
   currency: string;
   name: string;
+}
+
+export interface BankAccount {
+  id: string;
+  name: string | null;
+  currency: string | null;
+  source: string | null;
+  syncFrom: string | null;
+  lastSyncedAt: string | null;
+}
+
+export interface BankConnection {
+  id: string;
+  aspspName: string;
+  status: "authorized" | "expired";
+  validUntil: string | null;
+  accounts: BankAccount[];
+}
+
+export interface BankStatus {
+  configured: boolean;
+  sources: string[];
+  connections: BankConnection[];
 }

@@ -1,23 +1,15 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, expenses, stagedExpenses } from "../db/index.ts";
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.ts";
-import { budgetData, isoDate } from "../lib/budget-data.ts";
-import { categorize } from "../lib/categorize.ts";
-import { classifierFromEnv } from "../lib/llm.ts";
+import { dateToYearMonth, stageTransactions, suggestCategories } from "../lib/staging.ts";
 
 const importRoutes = new Hono();
 importRoutes.use("*", authMiddleware);
 
 const PYTHON_SERVICE_URL = Deno.env.get("PYTHON_SERVICE_URL") ||
   "http://localhost:8001";
-
-// Helper to get yearMonth from a date string
-function dateToYearMonth(dateStr: string): number {
-  const date = new Date(dateStr);
-  return date.getFullYear() * 100 + (date.getMonth() + 1);
-}
 
 // Get available extractors from Python service
 importRoutes.get("/extractors", async (c) => {
@@ -76,79 +68,32 @@ importRoutes.post("/upload", async (c) => {
       });
     }
 
-    // Clear existing staged expenses for this month to avoid confusion
-    if (targetYearMonth) {
-      await db
-        .delete(stagedExpenses)
-        .where(and(
-          eq(stagedExpenses.userId, user.id),
-          eq(stagedExpenses.yearMonth, targetYearMonth),
-        ));
-    }
-
-    // Get existing expenses for the target month to check for duplicates
-    const yearMonthToCheck = targetYearMonth ||
-      dateToYearMonth(transactions[0]?.date || new Date().toISOString());
-    const existingExpenses = await db.query.expenses.findMany({
-      where: and(
-        eq(expenses.userId, user.id),
-        eq(expenses.yearMonth, yearMonthToCheck),
-      ),
-    });
-
-    let duplicateCount = 0;
+    // Replace the staged rows of this month: earlier file rows, and bank-sync rows from the
+    // sources in this file (the file covers them). Other bank rows stay. Refs of removed
+    // bank rows stay recorded, so a sync does not stage them again.
+    const fileSources = [
+      ...new Set(transactions.map((tx: { source?: string }) => tx.source).filter(Boolean)),
+    ] as string[];
     const filteredCount = result.transactions.length - transactions.length;
-    const staged = [];
-
-    for (let i = 0; i < transactions.length; i++) {
-      const tx = transactions[i];
-      // Use target yearMonth if provided, otherwise calculate from date
-      const yearMonth = targetYearMonth || dateToYearMonth(tx.date);
-
-      // Amount is now in minor units (integer) from Python service
-      const amount = tx.amount;
-      const title = tx.title?.trim();
-      const source = tx.source || null;
-
-      // Check for duplicates: same month, amount, title, and source
-      const duplicate = existingExpenses.find(
-        (e) =>
-          e.yearMonth === yearMonth &&
-          e.amount === amount &&
-          e.title?.trim() === title &&
-          (e.source || null) === source,
-      );
-
-      const isDuplicate = !!duplicate;
-      if (isDuplicate) duplicateCount++;
-
-      const [stagingEntry] = await db
-        .insert(stagedExpenses)
-        .values({
-          userId: user.id,
-          date: tx.date,
-          amount: amount,
-          title: tx.title,
-          source: tx.source || null,
-          rawData: tx.raw_data || null,
-          isShared: tx.isShared || false,
-          isDuplicate,
-          duplicateOf: duplicate?.id || null,
-          yearMonth,
-          collectToMe: 0,
-          collectFromMe: 0,
-          notes: null,
-          sortIndex: tx.sortIndex, // Preserve original file order
-        })
-        .returning();
-
-      staged.push(stagingEntry);
-    }
+    const { staged, duplicates: duplicateCount } = await db.transaction(async (tx) => {
+      if (targetYearMonth) {
+        await tx
+          .delete(stagedExpenses)
+          .where(and(
+            eq(stagedExpenses.userId, user.id),
+            eq(stagedExpenses.yearMonth, targetYearMonth),
+            fileSources.length > 0
+              ? or(isNull(stagedExpenses.bankRef), inArray(stagedExpenses.source, fileSources))
+              : isNull(stagedExpenses.bankRef),
+          ));
+      }
+      return await stageTransactions(tx, user.id, transactions, targetYearMonth);
+    });
 
     return c.json({
       success: true,
       message: `Extracted ${transactions.length} transactions`,
-      staged: staged.length,
+      staged,
       duplicates: duplicateCount,
       filteredByMonth: filteredCount,
     });
@@ -335,43 +280,7 @@ importRoutes.post("/staged/analyze", async (c) => {
     });
     // Every click re-evaluates the uncategorised rows, so new rules and descriptions take effect.
     // Rows the user already categorised are left alone.
-    const targets = rows.filter((r) => !r.categoryId);
-
-    const [categoryList, rules, history] = await Promise.all([
-      budgetData.listCategories(user.id),
-      budgetData.listRules(user.id),
-      budgetData.listHistory(user.id),
-    ]);
-    const llm = classifierFromEnv();
-    const result = await categorize(
-      targets.map((r) => ({ id: r.id, title: r.title, amount: r.amount, date: isoDate(r.date) })),
-      { categories: categoryList, rules: rules.filter((r) => r.status === "active"), history },
-      llm,
-    );
-
-    // Only write new suggestions: a failed LLM batch must not wipe earlier ones.
-    for (const [id, s] of result.suggestions) {
-      await db
-        .update(stagedExpenses)
-        .set({
-          suggestedCategoryId: s.categoryId,
-          suggestionConfidence: s.confidence,
-          suggestionReason: s.reason,
-          suggestionSource: s.source,
-        })
-        .where(and(eq(stagedExpenses.id, id), eq(stagedExpenses.userId, user.id)));
-    }
-
-    return c.json({
-      analyzed: targets.length,
-      byRule: result.byRule,
-      byHistory: result.byHistory,
-      byLlm: result.byLlm,
-      unresolved: targets.length - result.suggestions.size,
-      skippedPrivate: result.skippedPrivate,
-      llmFailedBatches: result.llmFailedBatches,
-      llmEnabled: llm !== null,
-    });
+    return c.json(await suggestCategories(user.id, rows.filter((r) => !r.categoryId)));
   } catch (error) {
     console.error("Analyze error:", error);
     return c.json({ message: "Failed to analyze transactions" }, 500);
