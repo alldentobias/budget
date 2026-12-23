@@ -50,12 +50,13 @@ export function ImportPage() {
   const [step, setStep] = useState<Step>("upload");
   const [selectedExtractor, setSelectedExtractor] = useState<string>("");
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
-  const [importResult, setImportResult] = useState<
-    { staged: number; duplicates: number; filteredByMonth?: number } | null
-  >(null);
-  const [targetYearMonth, setTargetYearMonth] = useState<number>(
-    getYearMonth(),
-  );
+  const [importResult, setImportResult] = useState<{
+    staged: number;
+    duplicates: number;
+    filteredByMonth?: number;
+  } | null>(null);
+  const [targetYearMonth, setTargetYearMonth] =
+    useState<number>(getYearMonth());
   const [selectedStaged, setSelectedStaged] = useState<Set<string>>(new Set());
 
   // Queries
@@ -77,7 +78,10 @@ export function ImportPage() {
   });
 
   // Find if there are staged expenses for any month
-  const existingStaged = stagedSummary.length > 0 ? stagedSummary[0] : null;
+  // Bank sync stages rows in the month of each booking, so several months can be pending.
+  const stagedMonths = [...stagedSummary].sort(
+    (a, b) => a.yearMonth - b.yearMonth,
+  );
 
   const { data: stagedExpenses = [], refetch: refetchStaged } = useQuery({
     queryKey: ["staged-expenses", targetYearMonth],
@@ -87,13 +91,15 @@ export function ImportPage() {
 
   // Mutations
   const uploadMutation = useMutation({
-    mutationFn: (
-      { file, extractor, yearMonth }: {
-        file: File;
-        extractor: string;
-        yearMonth: number;
-      },
-    ) => importApi.upload(file, extractor, yearMonth),
+    mutationFn: ({
+      file,
+      extractor,
+      yearMonth,
+    }: {
+      file: File;
+      extractor: string;
+      yearMonth: number;
+    }) => importApi.upload(file, extractor, yearMonth),
     onSuccess: (result) => {
       setImportResult({
         staged: result.staged,
@@ -107,21 +113,21 @@ export function ImportPage() {
     onError: (error) => {
       toast({
         title: "Upload failed",
-        description: error instanceof Error
-          ? error.message
-          : "Please try again",
+        description:
+          error instanceof Error ? error.message : "Please try again",
         variant: "destructive",
       });
     },
   });
 
   const updateStagedMutation = useMutation({
-    mutationFn: (
-      { id, update }: {
-        id: string;
-        update: Parameters<typeof importApi.updateStaged>[1];
-      },
-    ) => importApi.updateStaged(id, update),
+    mutationFn: ({
+      id,
+      update,
+    }: {
+      id: string;
+      update: Parameters<typeof importApi.updateStaged>[1];
+    }) => importApi.updateStaged(id, update),
     onMutate: async ({ id, update }) => {
       // Cancel any outgoing refetches
       await queryClient.cancelQueries({
@@ -138,7 +144,7 @@ export function ImportPage() {
       queryClient.setQueryData(
         ["staged-expenses", targetYearMonth],
         (old: typeof stagedExpenses) =>
-          old?.map((s) => s.id === id ? { ...s, ...update } : s),
+          old?.map((s) => (s.id === id ? { ...s, ...update } : s)),
       );
 
       return { previousStaged };
@@ -158,9 +164,9 @@ export function ImportPage() {
 
   const deleteStagedMutation = useMutation({
     mutationFn: importApi.deleteStaged,
-    onSuccess: () => {
+    onSuccess: (_data, { skip }) => {
       refetchStaged();
-      toast({ title: "Removed from staging" });
+      toast({ title: skip ? "Skipped for good" : "Removed from staging" });
     },
   });
 
@@ -315,7 +321,7 @@ export function ImportPage() {
   const handleBulkDelete = () => {
     const ids = Array.from(selectedStaged);
     ids.forEach((id) => {
-      deleteStagedMutation.mutate(id);
+      deleteStagedMutation.mutate({ id });
     });
     setSelectedStaged(new Set());
   };
@@ -458,8 +464,11 @@ export function ImportPage() {
       {step === "upload" && (
         <div className="space-y-6">
           {/* Existing staged expenses prompt */}
-          {existingStaged && (
-            <Card className="border-primary/50 bg-primary/5">
+          {stagedMonths.map((existingStaged) => (
+            <Card
+              key={existingStaged.yearMonth}
+              className="border-primary/50 bg-primary/5"
+            >
               <CardContent className="py-6">
                 <div className="flex items-start gap-4">
                   <div className="w-12 h-12 rounded-full bg-primary/20 flex items-center justify-center flex-shrink-0">
@@ -467,8 +476,8 @@ export function ImportPage() {
                   </div>
                   <div className="flex-1">
                     <h3 className="font-semibold text-lg">
-                      You have {existingStaged.count}{" "}
-                      staged transaction{existingStaged.count !== 1 ? "s" : ""}
+                      You have {existingStaged.count} staged transaction
+                      {existingStaged.count !== 1 ? "s" : ""}
                     </h3>
                     <p className="text-muted-foreground mt-1">
                       There are staged transactions for{" "}
@@ -501,7 +510,7 @@ export function ImportPage() {
                 </div>
               </CardContent>
             </Card>
-          )}
+          ))}
 
           <div className="grid gap-6 lg:grid-cols-2">
             <Card>
@@ -523,23 +532,21 @@ export function ImportPage() {
                 >
                   <input {...getInputProps()} />
                   <Upload className="h-10 w-10 mx-auto mb-4 text-muted-foreground" />
-                  {uploadedFile
-                    ? (
-                      <div className="flex items-center justify-center gap-2">
-                        <FileText className="h-5 w-5 text-primary" />
-                        <span className="font-medium">{uploadedFile.name}</span>
-                      </div>
-                    )
-                    : isDragActive
-                      ? <p>Drop the file here...</p>
-                      : (
-                        <div>
-                          <p className="font-medium">Drop your file here</p>
-                          <p className="text-sm text-muted-foreground mt-1">
-                            or click to browse
-                          </p>
-                        </div>
-                      )}
+                  {uploadedFile ? (
+                    <div className="flex items-center justify-center gap-2">
+                      <FileText className="h-5 w-5 text-primary" />
+                      <span className="font-medium">{uploadedFile.name}</span>
+                    </div>
+                  ) : isDragActive ? (
+                    <p>Drop the file here...</p>
+                  ) : (
+                    <div>
+                      <p className="font-medium">Drop your file here</p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        or click to browse
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -600,8 +607,11 @@ export function ImportPage() {
 
                 <Button
                   onClick={handleUpload}
-                  disabled={!uploadedFile || !selectedExtractor ||
-                    uploadMutation.isPending}
+                  disabled={
+                    !uploadedFile ||
+                    !selectedExtractor ||
+                    uploadMutation.isPending
+                  }
                   className="w-full"
                 >
                   {uploadMutation.isPending ? "Processing..." : "Process File"}
@@ -677,8 +687,8 @@ export function ImportPage() {
                       {importResult.filteredByMonth &&
                         importResult.filteredByMonth > 0 && (
                           <p>
-                            {importResult.filteredByMonth}{" "}
-                            transactions filtered out (different month)
+                            {importResult.filteredByMonth} transactions filtered
+                            out (different month)
                           </p>
                         )}
                     </div>
@@ -773,8 +783,10 @@ export function ImportPage() {
                     onClick={() => {
                       commitMutation.mutate();
                     }}
-                    disabled={commitMutation.isPending ||
-                      nonDuplicateStaged.length === 0}
+                    disabled={
+                      commitMutation.isPending ||
+                      nonDuplicateStaged.length === 0
+                    }
                   >
                     {commitMutation.isPending
                       ? "Committing..."
@@ -807,7 +819,10 @@ export function ImportPage() {
                 onCollectToMeChange={handleCollectToMeChange}
                 onCollectFromMeChange={handleCollectFromMeChange}
                 onDelete={(id) => {
-                  deleteStagedMutation.mutate(id);
+                  deleteStagedMutation.mutate({ id });
+                }}
+                onSkip={(id) => {
+                  deleteStagedMutation.mutate({ id, skip: true });
                 }}
                 onAccept={(id) => {
                   acceptMutation.mutate([id]);
@@ -881,7 +896,7 @@ export function ImportPage() {
                               variant="ghost"
                               size="icon"
                               onClick={() => {
-                                deleteStagedMutation.mutate(staged.id);
+                                deleteStagedMutation.mutate({ id: staged.id });
                               }}
                             >
                               <X className="h-4 w-4 text-muted-foreground" />
@@ -931,7 +946,7 @@ export function ImportPage() {
               >
                 Import More
               </Button>
-              <Button onClick={() => window.location.href = "/monthly"}>
+              <Button onClick={() => (window.location.href = "/monthly")}>
                 View Monthly
               </Button>
             </div>

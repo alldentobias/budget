@@ -1,7 +1,13 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
-import { db as appDb, expenses, stagedExpenses } from "../db/index.ts";
+import {
+  bankAccounts,
+  bankTransactionRefs,
+  db as appDb,
+  expenses,
+  stagedExpenses,
+} from "../db/index.ts";
 import { budgetData, isoDate } from "./budget-data.ts";
 import { categorize } from "./categorize.ts";
 import { classifierFromEnv } from "./llm.ts";
@@ -143,4 +149,30 @@ export async function suggestCategories(
     llmFailedBatches: result.llmFailedBatches,
     llmEnabled: llm !== null,
   };
+}
+
+/**
+ * Removed (not skipped) bank rows must come back on the next sync. Forget their refs, and
+ * reset the sync time of the accounts with their source, so the next sync fetches from the
+ * import-from date again. Still-staged and committed rows keep their refs, so nothing doubles.
+ */
+export async function releaseBankRows(
+  db: Db,
+  userId: string,
+  rows: { bankRef: string | null; source: string | null }[],
+): Promise<void> {
+  const bankRows = rows.filter((r) => r.bankRef);
+  if (bankRows.length === 0) return;
+  await db.delete(bankTransactionRefs).where(and(
+    eq(bankTransactionRefs.userId, userId),
+    inArray(bankTransactionRefs.ref, bankRows.map((r) => r.bankRef!)),
+  ));
+  const sources = [...new Set(bankRows.map((r) => r.source).filter((s): s is string => !!s))];
+  if (sources.length === 0) return;
+  // ponytail: resets every account with the source; match the account key in the ref if
+  // one source ever spans several accounts with very different sync times.
+  await db.update(bankAccounts).set({ lastSyncedAt: null }).where(and(
+    eq(bankAccounts.userId, userId),
+    inArray(bankAccounts.source, sources),
+  ));
 }

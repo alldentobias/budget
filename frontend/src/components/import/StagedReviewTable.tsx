@@ -1,4 +1,4 @@
-import { ArrowDownLeft, ArrowUpRight, Trash2 } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Ban, Trash2 } from "lucide-react";
 import { Category, StagedExpense } from "@/lib/api";
 import { cn, formatCurrency, formatDate, fromMinorUnits } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -136,6 +136,7 @@ interface StagedReviewTableProps {
   onCollectToMeChange: (id: string, value: string) => void;
   onCollectFromMeChange: (id: string, value: string) => void;
   onDelete: (id: string) => void;
+  onSkip: (id: string) => void;
   onAccept: (id: string) => void;
   onMakeRule: (id: string) => void;
 }
@@ -152,6 +153,7 @@ export function StagedReviewTable({
   onCollectToMeChange,
   onCollectFromMeChange,
   onDelete,
+  onSkip,
   onAccept,
   onMakeRule,
 }: StagedReviewTableProps) {
@@ -338,16 +340,35 @@ export function StagedReviewTable({
               >
                 {formatCurrency(staged.amount)}
               </td>
-              <td className="p-3">
+              <td className="p-3 whitespace-nowrap">
                 <Button
                   variant="ghost"
                   size="icon"
+                  title={
+                    staged.fromBank
+                      ? "Remove for now (the next sync brings it back)"
+                      : "Remove"
+                  }
+                  aria-label="Remove"
                   onClick={() => {
                     onDelete(staged.id);
                   }}
                 >
                   <Trash2 className="h-4 w-4 text-muted-foreground" />
                 </Button>
+                {staged.fromBank && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Skip: never import this bank transaction"
+                    aria-label="Skip"
+                    onClick={() => {
+                      onSkip(staged.id);
+                    }}
+                  >
+                    <Ban className="h-4 w-4 text-muted-foreground" />
+                  </Button>
+                )}
               </td>
             </tr>
           ))}

@@ -103,7 +103,7 @@ The backend fetches transactions from your banks through [Enable Banking](https:
 1. In **Settings → Bank Sync**, choose a bank and click **Connect bank**. The backend starts a consent (`POST /auth`) and sends you to the bank. You log in with BankID.
 2. The bank sends you back to `/api/bank/callback`. The backend checks the `state` against the value that it stored for your login, gets the session (`POST /sessions`) and stores it. The private key and the session never go to the browser.
 3. For each account, choose the **source** (for example `DNB Debit`) and the **import-from date**. Accounts without a source are not synced.
-4. Click **Sync now**, or run the daily job (see below). The sync keeps booked outgoing transactions (`BOOK` + `DBIT`), the same rows that the file extractors keep. Amounts are stored in øre. A transaction is staged only once (key: source + `entry_reference`), so a row that you delete from staging does not come back.
+4. Click **Sync now**, or run the daily job (see below). The sync keeps booked outgoing transactions (`BOOK` + `DBIT`), the same rows that the file extractors keep. Amounts are stored in øre. A transaction is staged only once (key: source + account + `entry_reference`). A row that you remove from staging comes back on the next sync. Click **Skip** on a bank row to never import it.
 5. After the sync, new rows get a suggested category: rules first, then your history, then the LLM if a key is set. Nothing is categorised until you accept a suggestion on the Import page, and nothing is an expense until you commit.
 
 ### One-time setup
