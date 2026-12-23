@@ -35,6 +35,7 @@ export const BANK_SOURCES: Record<string, boolean> = {
   "SB1 Credit": false,
   "Handelsbanken Account": false,
   "Handelsbanken Credit": false,
+  "SAS Mastercard": false,
 };
 
 /**
@@ -42,7 +43,7 @@ export const BANK_SOURCES: Record<string, boolean> = {
  * Only sandbox applications list "Mock ASPSP", so it is used for local tests.
  */
 export function isSupportedBank(aspspName: string): boolean {
-  return /^(dnb|handelsbanken|sparebank ?1|mock aspsp)\b/i.test(aspspName.trim());
+  return /^(dnb|handelsbanken|sparebank ?1|sas eurobonus|mock aspsp)\b/i.test(aspspName.trim());
 }
 
 export interface EnableBankingConfig {
