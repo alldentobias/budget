@@ -108,7 +108,7 @@ export function openAiCompatibleClassifier(
 
 /** The configured classifier, or null when AI categorisation is off or has no key. */
 export function classifierFromEnv(): LlmClassifier | null {
-  const provider = (Deno.env.get("AI_PROVIDER") ?? "anthropic").toLowerCase();
+  const provider = (Deno.env.get("AI_PROVIDER") || "anthropic").toLowerCase();
   const model = Deno.env.get("AI_MODEL");
   if (provider === "anthropic") {
     const key = Deno.env.get("ANTHROPIC_API_KEY");

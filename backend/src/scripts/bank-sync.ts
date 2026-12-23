@@ -22,7 +22,7 @@ let failed = false;
 for (const { userId } of users) {
   const result = await syncUser(config, userId);
   console.log(
-    `user ${userId}: ${result.staged} staged, ${result.accounts} synced, ${result.skipped} skipped`,
+    `user ${userId}: ${result.staged} staged, ${result.suggested} suggested, ${result.accounts} synced, ${result.skipped} skipped`,
   );
   for (const error of result.errors) console.error(`user ${userId}: ${error}`);
   failed ||= result.errors.length > 0;

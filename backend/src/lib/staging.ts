@@ -1,7 +1,10 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
-import { expenses, stagedExpenses } from "../db/index.ts";
+import { db as appDb, expenses, stagedExpenses } from "../db/index.ts";
+import { budgetData, isoDate } from "./budget-data.ts";
+import { categorize } from "./categorize.ts";
+import { classifierFromEnv } from "./llm.ts";
 import type * as schema from "../db/schema.ts";
 
 /** Same shape as ExtractedTransaction in python-service/app/schemas.py. */
@@ -81,4 +84,63 @@ export async function stageTransactions(
     await db.insert(stagedExpenses).values(rows.slice(i, i + 500));
   }
   return { staged: rows.length, duplicates };
+}
+
+type StagedRow = Pick<typeof stagedExpenses.$inferSelect, "id" | "title" | "amount" | "date">;
+
+export interface SuggestResult {
+  analyzed: number;
+  byRule: number;
+  byHistory: number;
+  byLlm: number;
+  unresolved: number;
+  skippedPrivate: number;
+  llmFailedBatches: number;
+  llmEnabled: boolean;
+}
+
+/**
+ * Writes a category suggestion on each given staged row: rules first, then the user's
+ * history, then the LLM (if configured) for the rest. Never sets categoryId; the user
+ * accepts suggestions on the Import page.
+ */
+export async function suggestCategories(
+  userId: string,
+  rows: StagedRow[],
+): Promise<SuggestResult> {
+  const [categoryList, rules, history] = await Promise.all([
+    budgetData.listCategories(userId),
+    budgetData.listRules(userId),
+    budgetData.listHistory(userId),
+  ]);
+  const llm = classifierFromEnv();
+  const result = await categorize(
+    rows.map((r) => ({ id: r.id, title: r.title, amount: r.amount, date: isoDate(r.date) })),
+    { categories: categoryList, rules: rules.filter((r) => r.status === "active"), history },
+    llm,
+  );
+
+  // Only write new suggestions: a failed LLM batch must not wipe earlier ones.
+  for (const [id, s] of result.suggestions) {
+    await appDb
+      .update(stagedExpenses)
+      .set({
+        suggestedCategoryId: s.categoryId,
+        suggestionConfidence: s.confidence,
+        suggestionReason: s.reason,
+        suggestionSource: s.source,
+      })
+      .where(and(eq(stagedExpenses.id, id), eq(stagedExpenses.userId, userId)));
+  }
+
+  return {
+    analyzed: rows.length,
+    byRule: result.byRule,
+    byHistory: result.byHistory,
+    byLlm: result.byLlm,
+    unresolved: rows.length - result.suggestions.size,
+    skippedPrivate: result.skippedPrivate,
+    llmFailedBatches: result.llmFailedBatches,
+    llmEnabled: llm !== null,
+  };
 }

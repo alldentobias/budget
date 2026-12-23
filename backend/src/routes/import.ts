@@ -3,10 +3,7 @@ import { z } from "zod";
 import { db, expenses, stagedExpenses } from "../db/index.ts";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { authMiddleware } from "../middleware/auth.ts";
-import { budgetData, isoDate } from "../lib/budget-data.ts";
-import { categorize } from "../lib/categorize.ts";
-import { classifierFromEnv } from "../lib/llm.ts";
-import { dateToYearMonth, stageTransactions } from "../lib/staging.ts";
+import { dateToYearMonth, stageTransactions, suggestCategories } from "../lib/staging.ts";
 
 const importRoutes = new Hono();
 importRoutes.use("*", authMiddleware);
@@ -283,43 +280,7 @@ importRoutes.post("/staged/analyze", async (c) => {
     });
     // Every click re-evaluates the uncategorised rows, so new rules and descriptions take effect.
     // Rows the user already categorised are left alone.
-    const targets = rows.filter((r) => !r.categoryId);
-
-    const [categoryList, rules, history] = await Promise.all([
-      budgetData.listCategories(user.id),
-      budgetData.listRules(user.id),
-      budgetData.listHistory(user.id),
-    ]);
-    const llm = classifierFromEnv();
-    const result = await categorize(
-      targets.map((r) => ({ id: r.id, title: r.title, amount: r.amount, date: isoDate(r.date) })),
-      { categories: categoryList, rules: rules.filter((r) => r.status === "active"), history },
-      llm,
-    );
-
-    // Only write new suggestions: a failed LLM batch must not wipe earlier ones.
-    for (const [id, s] of result.suggestions) {
-      await db
-        .update(stagedExpenses)
-        .set({
-          suggestedCategoryId: s.categoryId,
-          suggestionConfidence: s.confidence,
-          suggestionReason: s.reason,
-          suggestionSource: s.source,
-        })
-        .where(and(eq(stagedExpenses.id, id), eq(stagedExpenses.userId, user.id)));
-    }
-
-    return c.json({
-      analyzed: targets.length,
-      byRule: result.byRule,
-      byHistory: result.byHistory,
-      byLlm: result.byLlm,
-      unresolved: targets.length - result.suggestions.size,
-      skippedPrivate: result.skippedPrivate,
-      llmFailedBatches: result.llmFailedBatches,
-      llmEnabled: llm !== null,
-    });
+    return c.json(await suggestCategories(user.id, rows.filter((r) => !r.categoryId)));
   } catch (error) {
     console.error("Analyze error:", error);
     return c.json({ message: "Failed to analyze transactions" }, 500);

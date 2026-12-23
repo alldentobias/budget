@@ -356,6 +356,7 @@ export const bankApi = {
       staged: number;
       accounts: number;
       skipped: number;
+      suggested: number;
       errors: string[];
     }>(
       "/bank/sync",

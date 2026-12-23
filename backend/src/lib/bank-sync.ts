@@ -2,8 +2,14 @@
  * Bank sync: stores consents and stages new bank transactions through the
  * same path as file uploads. Never log session ids, account uids or codes.
  */
-import { and, eq, inArray, ne } from "drizzle-orm";
-import { bankAccounts, bankConnections, bankTransactionRefs, db } from "../db/index.ts";
+import { and, eq, inArray, isNull, ne } from "drizzle-orm";
+import {
+  bankAccounts,
+  bankConnections,
+  bankTransactionRefs,
+  db,
+  stagedExpenses,
+} from "../db/index.ts";
 import {
   EnableBankingConfig,
   EnableBankingError,
@@ -14,7 +20,7 @@ import {
   SessionResponse,
   syncDateFrom,
 } from "./enable-banking.ts";
-import { stageTransactions } from "./staging.ts";
+import { stageTransactions, suggestCategories } from "./staging.ts";
 
 type Connection = typeof bankConnections.$inferSelect;
 
@@ -80,6 +86,7 @@ export interface SyncResult {
   staged: number;
   accounts: number;
   skipped: number; // synced too recently (bank limit on unattended fetches)
+  suggested: number; // staged rows that got a category suggestion
   errors: string[];
 }
 
@@ -94,7 +101,7 @@ export async function syncUser(
   userId: string,
   now: Date = new Date(),
 ): Promise<SyncResult> {
-  const result: SyncResult = { staged: 0, accounts: 0, skipped: 0, errors: [] };
+  const result: SyncResult = { staged: 0, accounts: 0, skipped: 0, suggested: 0, errors: [] };
   const connections = await db.query.bankConnections.findMany({
     where: and(eq(bankConnections.userId, userId), eq(bankConnections.status, "authorized")),
     with: { accounts: true },
@@ -151,6 +158,24 @@ export async function syncUser(
         // Rate limited: the other accounts at this bank would fail too.
         if (error instanceof EnableBankingError && error.status === 429) break;
       }
+    }
+  }
+
+  if (result.staged > 0) {
+    // The rows are already staged; a failed suggestion run only means the user clicks Analyze.
+    try {
+      const rows = await db.query.stagedExpenses.findMany({
+        where: and(
+          eq(stagedExpenses.userId, userId),
+          eq(stagedExpenses.isDuplicate, false),
+          isNull(stagedExpenses.categoryId),
+          isNull(stagedExpenses.suggestedCategoryId),
+        ),
+      });
+      const suggestion = await suggestCategories(userId, rows);
+      result.suggested = suggestion.analyzed - suggestion.unresolved;
+    } catch (error) {
+      result.errors.push(`Category suggestions: ${(error as Error).message}`);
     }
   }
   return result;

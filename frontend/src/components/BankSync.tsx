@@ -97,7 +97,10 @@ export function BankSync() {
             ? ` (${result.skipped} synced recently, skipped)`
             : ""),
         description:
-          result.errors.join("\n") || "Review them on the Import page.",
+          result.errors.join("\n") ||
+          (result.suggested > 0
+            ? `${result.suggested} have a suggested category. Review them on the Import page.`
+            : "Review them on the Import page."),
         variant: result.errors.length > 0 ? "destructive" : "default",
       });
     },
