@@ -108,9 +108,7 @@ The backend fetches transactions from your banks through [Enable Banking](https:
 ### One-time setup
 
 1. Register at enablebanking.com. In the Control Panel, create a **production** application in restricted mode. Download the private key.
-2. Add these redirect URLs to the application:
-   - `https://budget.allden.dev/api/bank/callback`
-   - `http://localhost:8000/api/bank/callback` (development)
+2. Add `https://budget.allden.dev/api/bank/callback` to the application's redirect URLs. Production applications do not accept localhost. For local development, create a separate **sandbox** application with `http://localhost:8000/api/bank/callback`, and use its app ID and key in your local `.env`. Sandbox connects only to mock banks.
 3. Click **Activate by linking accounts**. Log in at each bank and link **every** account and card that you want to sync. The API returns only linked accounts.
 4. Put the key on the server, outside git:
    ```bash

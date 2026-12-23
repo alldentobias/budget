@@ -37,9 +37,12 @@ export const BANK_SOURCES: Record<string, boolean> = {
   "Handelsbanken Credit": false,
 };
 
-/** Banks that the settings UI offers. SpareBank 1 has one ASPSP per region. */
+/**
+ * Banks that the settings UI offers. SpareBank 1 has one ASPSP per region.
+ * Only sandbox applications list "Mock ASPSP", so it is used for local tests.
+ */
 export function isSupportedBank(aspspName: string): boolean {
-  return /^(dnb|handelsbanken|sparebank ?1)\b/i.test(aspspName.trim());
+  return /^(dnb|handelsbanken|sparebank ?1|mock aspsp)\b/i.test(aspspName.trim());
 }
 
 export interface EnableBankingConfig {
